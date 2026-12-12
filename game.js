@@ -111,12 +111,12 @@ window.addEventListener('keydown',e=>{
   if((gameState==='gameover'||gameState==='victory') && (e.code==='Enter'||e.code==='Space')) startGame();
   e.preventDefault();
 },{passive:false});
-canvas.addEventListener('click',()=>{ if(gameState==='gameover'||gameState==='victory') startGame(); });
 window.addEventListener('keyup',e=>{ keys[e.code]=false; });
 
 // ─── CANVAS ───────────────────────────────────────────────────────────────────
 const canvas=document.getElementById('gameCanvas');
 const ctx=canvas.getContext('2d');
+canvas.addEventListener('click',()=>{ if(gameState==='gameover'||gameState==='victory') startGame(); });
 
 // ─── DRAWING HELPERS ──────────────────────────────────────────────────────────
 function drawTree(x,y,h,trunk,canopy){
