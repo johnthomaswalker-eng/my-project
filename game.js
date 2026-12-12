@@ -69,6 +69,9 @@ totalTreasures = Math.max(1,totalTreasures);
 let score=0, lives=3, timeLeft=1200, treasureCount=0;
 let gameState='title'; // title|playing|dead|gameover|victory
 let deadTimer=0, frame=0;
+let highScore = parseInt(localStorage.getItem('pitfall_hs')||'0');
+let combo=0, comboTimer=0;
+let screenFlash=0;
 
 // ─── PLAYER ───────────────────────────────────────────────────────────────────
 const harry = {
@@ -105,8 +108,10 @@ window.addEventListener('keydown',e=>{
     if(harry.onGround && !harry.onVine){ harry.vy=JUMP; harry.onGround=false; SFX.jump(); }
     else if(harry.onVine){ harry.onVine=false; harry.vx=harry.vineVx*2.5; harry.vy=-8; }
   }
+  if((gameState==='gameover'||gameState==='victory') && (e.code==='Enter'||e.code==='Space')) startGame();
   e.preventDefault();
 },{passive:false});
+canvas.addEventListener('click',()=>{ if(gameState==='gameover'||gameState==='victory') startGame(); });
 window.addEventListener('keyup',e=>{ keys[e.code]=false; });
 
 // ─── CANVAS ───────────────────────────────────────────────────────────────────
@@ -159,13 +164,9 @@ function drawGround(underground){
 }
 function drawHarry(x,y,facingRight,running,underground,invincible){
   if(invincible>0 && Math.floor(invincible/4)%2===0) return;
-  const gx = underground ? x : x;
-  const gy = underground ? y - (UNDERGROUND - GROUND) : y;
-  // Actual y on screen
-  const sy = underground ? y : y;
   ctx.save();
-  if(!facingRight){ ctx.translate(gx+12,0); ctx.scale(-1,1); ctx.translate(-12,0); }
-  const rx=facingRight?gx:gx, ry=sy;
+  if(!facingRight){ ctx.translate(x+12,0); ctx.scale(-1,1); ctx.translate(-12,0); }
+  const rx=x, ry=y;
   const legOff = running ? Math.sin(frame*0.25)*8 : 0;
   // legs
   ctx.fillStyle='#1a3aff';
@@ -323,6 +324,81 @@ function drawTarPit(x,y,w){
   for(let i=0;i<w;i+=15) ctx.beginPath(), ctx.arc(x+i+7,y+10,5,0,Math.PI*2), ctx.fill();
 }
 
+// ─── PARTICLES ────────────────────────────────────────────────────────────────
+const particles=[];
+function addParticles(x,y,color,count=14){
+  for(let i=0;i<count;i++){
+    const a=(Math.PI*2/count)*i+Math.random()*0.4;
+    const sp=1.5+Math.random()*4;
+    particles.push({x,y,vx:Math.cos(a)*sp,vy:Math.sin(a)*sp-2.5,color,life:50+Math.random()*20,maxLife:70,size:2+Math.random()*3});
+  }
+}
+function addDust(x,y){
+  for(let i=0;i<5;i++){
+    particles.push({x:x+Math.random()*24,y,vx:(Math.random()-0.5)*1.5,vy:-0.5-Math.random()*1.5,color:'#c8a870',life:20,maxLife:20,size:3+Math.random()*3});
+  }
+}
+function updateParticles(){
+  for(let i=particles.length-1;i>=0;i--){
+    const p=particles[i];
+    p.x+=p.vx; p.y+=p.vy; p.vy+=0.12; p.vx*=0.95; p.life--;
+    if(p.life<=0) particles.splice(i,1);
+  }
+}
+function drawParticles(){
+  particles.forEach(p=>{
+    ctx.globalAlpha=p.life/p.maxLife;
+    ctx.fillStyle=p.color;
+    ctx.beginPath(); ctx.arc(p.x,p.y,p.size,0,Math.PI*2); ctx.fill();
+  });
+  ctx.globalAlpha=1;
+}
+
+// ─── FIREFLIES ────────────────────────────────────────────────────────────────
+const fireflies=Array.from({length:14},(_,i)=>({
+  x:(i*113)%W, y:40+((i*77)%260),
+  vx:(Math.random()-0.5)*0.4, vy:(Math.random()-0.5)*0.25,
+  phase:Math.random()*Math.PI*2
+}));
+function drawFireflies(){
+  fireflies.forEach((f,i)=>{
+    f.x+=f.vx+Math.sin(frame*0.018+f.phase)*0.4;
+    f.y+=f.vy+Math.cos(frame*0.013+f.phase)*0.3;
+    if(f.x<0)f.x=W; if(f.x>W)f.x=0;
+    f.y=Math.max(20,Math.min(GROUND-60,f.y));
+    const brightness=(Math.sin(frame*0.06+f.phase)+1)*0.5;
+    if(brightness<0.25) return;
+    ctx.globalAlpha=brightness*0.75;
+    const glow=ctx.createRadialGradient(f.x,f.y,0,f.x,f.y,7);
+    glow.addColorStop(0,'rgba(190,255,100,1)');
+    glow.addColorStop(1,'transparent');
+    ctx.fillStyle=glow;
+    ctx.beginPath(); ctx.arc(f.x,f.y,7,0,Math.PI*2); ctx.fill();
+  });
+  ctx.globalAlpha=1;
+}
+
+// ─── MINIMAP ──────────────────────────────────────────────────────────────────
+function drawMinimap(){
+  const mw=320, mh=14, mx=W/2-mw/2, my=H-24;
+  ctx.fillStyle='rgba(0,0,0,0.65)';
+  ctx.fillRect(mx-3,my-3,mw+6,mh+6);
+  const sw=mw/NUM_SCREENS;
+  screens.forEach((sc,i)=>{
+    if(sc.treasureCollected) ctx.fillStyle='#444';
+    else if(sc.hasTreasure)  ctx.fillStyle='#ffe000';
+    else                     ctx.fillStyle='#1a3a0a';
+    ctx.fillRect(mx+i*sw+0.5,my+0.5,sw-1,mh-1);
+  });
+  // Harry marker
+  ctx.fillStyle='#ff4466';
+  ctx.fillRect(mx+harry.screen*sw,my-2,sw,mh+4);
+  // Label
+  ctx.fillStyle='rgba(255,255,255,0.4)';
+  ctx.font='9px Courier New'; ctx.textAlign='center';
+  ctx.fillText(`SCREEN ${harry.screen+1} / ${NUM_SCREENS}`,W/2,my-6);
+}
+
 // ─── SCORE POP ────────────────────────────────────────────────────────────────
 const pops=[];
 function addPop(x,y,text,color='#ffe000'){
@@ -348,6 +424,7 @@ function drawPops(){
 // ─── UI UPDATE ────────────────────────────────────────────────────────────────
 function updateUI(){
   document.getElementById('scoreDisplay').textContent=score.toLocaleString();
+  document.getElementById('highScoreDisplay').textContent=highScore.toLocaleString();
   const mins=Math.floor(timeLeft/60).toString().padStart(2,'0');
   const secs=(timeLeft%60).toString().padStart(2,'0');
   document.getElementById('timerDisplay').textContent=`${mins}:${secs}`;
@@ -377,6 +454,7 @@ function killHarry(){
   if(harry.invincible>0) return;
   SFX.die();
   gameState='dead'; deadTimer=90;
+  combo=0; comboTimer=0;
   lives--;
   if(lives<=0){ setTimeout(()=>{ gameState='gameover'; SFX.gameover(); },500); }
 }
@@ -423,7 +501,7 @@ function update(){
   // ─── Ground collision ───
   if(!harry.onVine){
     if(harry.y>=floorY){
-      if(harry.vy>2) SFX.land();
+      if(harry.vy>3){ SFX.land(); addDust(harry.x,floorY+harry.h); }
       harry.y=floorY; harry.vy=0; harry.onGround=true;
     } else { harry.onGround=false; }
   }
@@ -454,10 +532,10 @@ function update(){
   // ─── Screen transition ───
   if(harry.x>W-10){
     harry.screen=(harry.screen+1)%NUM_SCREENS;
-    harry.x=10;
+    harry.x=10; harry.underground=false; screenFlash=14;
   } else if(harry.x<-10){
     harry.screen=(harry.screen-1+NUM_SCREENS)%NUM_SCREENS;
-    harry.x=W-40;
+    harry.x=W-40; harry.underground=false; screenFlash=14;
   }
   harry.x=Math.max(-20,Math.min(W+20,harry.x));
 
@@ -477,7 +555,8 @@ function update(){
     en.logX+=en.logDir*LOGSPEED;
     en.logX2+=en.logDir*LOGSPEED;
     en.logX3+=en.logDir*LOGSPEED;
-    if(en.logX>W+LOGR||en.logX<-LOGR){ en.logDir*=-1; en.logX+=en.logDir; en.logX2+=en.logDir; en.logX3+=en.logDir; }
+    const farLog=sc.obstacleType==='log3'?en.logX3:en.logX;
+    if(farLog>W+LOGR||en.logX<-LOGR){ en.logDir*=-1; en.logX+=en.logDir*5; en.logX2+=en.logDir*5; en.logX3+=en.logDir*5; }
     const logY=GROUND-LOGR;
     const count=sc.obstacleType==='log3'?3:1;
     const logs=[en.logX];
@@ -494,7 +573,7 @@ function update(){
   if(sc.obstacleType==='cobra'){
     en.cobraTimer++;
     if(en.cobraTimer>90){ en.cobraRaised=true; }
-    if(en.cobraTimer>150){ en.cobraRaised=false; en.cobraTimer=0; }
+    if(en.cobraTimer>160){ en.cobraRaised=false; en.cobraTimer=0; }
     if(en.cobraRaised && !harry.underground && rects(sc.cobraX-12,GROUND-32,24,32,harry.x,harry.y,harry.w,harry.h)) killHarry();
   }
   if(sc.obstacleType==='croc'){
@@ -514,22 +593,33 @@ function update(){
     }
   }
 
+  // ─── Combo timer ───
+  if(comboTimer>0){ comboTimer--; } else { combo=0; }
+
   // ─── Treasure collection ───
   if(sc.hasTreasure && !sc.treasureCollected){
     const ty=harry.underground?UNDERGROUND-20:GROUND-20;
     if(rects(sc.treasureX-12,ty-14,24,28,harry.x,harry.y,harry.w,harry.h)){
       sc.treasureCollected=true;
-      score+=sc.treasureType.value;
+      combo++; comboTimer=240;
+      const mult=Math.min(combo,5);
+      const pts=sc.treasureType.value*mult;
+      score+=pts;
+      if(score>highScore){ highScore=score; localStorage.setItem('pitfall_hs',score); }
       treasureCount++;
-      addPop(harry.x+12,harry.y,`+${sc.treasureType.value}`,sc.treasureType.color);
+      const label=combo>1?`+${pts.toLocaleString()} ×${mult}`:`+${pts.toLocaleString()}`;
+      addPop(harry.x+12,harry.y-10,label,sc.treasureType.color);
+      addParticles(sc.treasureX,ty,sc.treasureType.color,18);
       SFX.collect();
-      if(treasureCount>=totalTreasures){ gameState='victory'; SFX.win(); }
+      if(treasureCount>=totalTreasures){ gameState='victory'; SFX.win();
+        if(score>highScore){ highScore=score; localStorage.setItem('pitfall_hs',score); } }
     }
   }
 
   if(harry.invincible>0) harry.invincible--;
   updateUI();
   updatePops();
+  updateParticles();
 }
 
 // ─── DRAW ─────────────────────────────────────────────────────────────────────
@@ -542,71 +632,97 @@ function draw(){
   drawGround(underground);
 
   if(!underground){
+    drawFireflies();
     // background trees
     sc.trees.forEach(tx=>drawTree(tx,GROUND,80+tx%30,14,'#1a4a0a'));
     drawTree(W/2-20,GROUND,100,18,'#224a12');
-    // static vine
-    if(sc.vineX>0 && !en.vineAngle) drawVine(sc.vineX);
-    // swinging vine
-    if(sc.vineX>0 && en.vineAngle!==undefined) drawSwingVine(sc.vineX,en.vineAngle||0);
+    if(sc.vineX>0) drawSwingVine(sc.vineX,en.vineAngle||0);
 
     const LOGR=16, logY=GROUND-LOGR;
     if(sc.obstacleType==='log'||sc.obstacleType==='log3'){
-      const rot=frame*0.08*en.logDir;
+      const rot=frame*0.08*(en.logDir||1);
       drawLog(en.logX,logY,LOGR,rot);
       if(sc.obstacleType==='log3'){ drawLog(en.logX2,logY,LOGR,rot); drawLog(en.logX3,logY,LOGR,rot); }
     }
-    if(sc.obstacleType==='scorpion') drawScorpion(en.scorpionX,GROUND-6);
-    if(sc.obstacleType==='cobra') drawCobra(sc.cobraX,GROUND,en.cobraRaised||false);
+    if(sc.obstacleType==='scorpion') drawScorpion(en.scorpionX||sc.scorpionX,GROUND-6);
+    if(sc.obstacleType==='cobra'){
+      // warning pulse before cobra rises
+      if(en.cobraTimer>60 && !en.cobraRaised){
+        const pulse=Math.sin(frame*0.3)*0.5+0.5;
+        ctx.save(); ctx.globalAlpha=pulse*0.5;
+        ctx.fillStyle='#ff4400';
+        ctx.beginPath(); ctx.arc(sc.cobraX,GROUND,20,0,Math.PI*2); ctx.fill();
+        ctx.restore();
+      }
+      drawCobra(sc.cobraX,GROUND,en.cobraRaised||false);
+    }
     if(sc.obstacleType==='croc') drawCroc(sc.pitX,GROUND-20,sc.pitW,en.crocOpen||false);
-    // tar pit (non-croc pits)
     if(sc.hasPit && sc.obstacleType!=='croc') drawTarPit(sc.pitX,GROUND-6,sc.pitW);
-    // treasure
     if(sc.hasTreasure) drawTreasure(sc.treasureX,GROUND-20,sc.treasureType,sc.treasureCollected);
   } else {
-    // underground treasure
     if(sc.hasTreasure) drawTreasure(sc.treasureX,UNDERGROUND-20,sc.treasureType,sc.treasureCollected);
   }
 
-  // Harry
   drawHarry(harry.x,harry.y,harry.facingRight,harry.running,underground,harry.invincible);
-
-  // Screen number
-  ctx.fillStyle='rgba(255,255,255,0.25)';
-  ctx.font='12px Courier New'; ctx.textAlign='left';
-  ctx.fillText(`Screen ${harry.screen+1}/${NUM_SCREENS}`,10,H-10);
-
+  drawParticles();
+  drawMinimap();
   drawPops();
+
+  // Combo indicator
+  if(combo>1 && comboTimer>0){
+    ctx.globalAlpha=Math.min(1,comboTimer/60);
+    ctx.fillStyle='#ff8800';
+    ctx.font=`bold ${14+combo*2}px Courier New`; ctx.textAlign='right';
+    ctx.fillText(`COMBO ×${Math.min(combo,5)}!`,W-12,36);
+    ctx.globalAlpha=1;
+  }
+
+  // Screen flash on room transition
+  if(screenFlash>0){
+    ctx.fillStyle=`rgba(255,255,255,${screenFlash/14*0.35})`;
+    ctx.fillRect(0,0,W,H);
+    screenFlash--;
+  }
 
   // Death flash
   if(gameState==='dead'){
-    ctx.fillStyle=`rgba(255,0,0,${(deadTimer/90)*0.4})`;
+    ctx.fillStyle=`rgba(255,0,0,${(deadTimer/90)*0.45})`;
     ctx.fillRect(0,0,W,H);
     ctx.fillStyle='#fff';
     ctx.font='bold 32px Courier New'; ctx.textAlign='center';
     ctx.fillText('AARGH!',W/2,H/2);
   }
   if(gameState==='gameover'){
-    ctx.fillStyle='rgba(0,0,0,0.75)'; ctx.fillRect(0,0,W,H);
+    ctx.fillStyle='rgba(0,0,0,0.78)'; ctx.fillRect(0,0,W,H);
     ctx.fillStyle='#ff4444'; ctx.font='bold 52px Courier New'; ctx.textAlign='center';
-    ctx.fillText('GAME OVER',W/2,H/2-30);
+    ctx.fillText('GAME OVER',W/2,H/2-50);
     ctx.fillStyle='#ffe000'; ctx.font='24px Courier New';
-    ctx.fillText(`Final Score: ${score.toLocaleString()}`,W/2,H/2+20);
-    ctx.fillStyle='#aaa'; ctx.font='16px Courier New';
-    ctx.fillText('Press F5 to play again',W/2,H/2+60);
+    ctx.fillText(`Score: ${score.toLocaleString()}`,W/2,H/2);
+    if(score>=highScore && score>0){
+      ctx.fillStyle='#ff8800'; ctx.font='bold 18px Courier New';
+      ctx.fillText('NEW HIGH SCORE!',W/2,H/2+30);
+    }
+    ctx.fillStyle='#aaa'; ctx.font='14px Courier New';
+    ctx.fillText(`Best: ${highScore.toLocaleString()}`,W/2,H/2+54);
+    ctx.fillStyle='#88ff44'; ctx.font='16px Courier New';
+    ctx.fillText('Press ENTER or click to play again',W/2,H/2+86);
   }
   if(gameState==='victory'){
-    ctx.fillStyle='rgba(0,0,0,0.75)'; ctx.fillRect(0,0,W,H);
+    ctx.fillStyle='rgba(0,0,0,0.78)'; ctx.fillRect(0,0,W,H);
     ctx.fillStyle='#ffe000'; ctx.font='bold 48px Courier New'; ctx.textAlign='center';
-    ctx.fillText('YOU WIN!',W/2,H/2-40);
+    ctx.fillText('YOU WIN!',W/2,H/2-56);
     ctx.fillStyle='#88ff44'; ctx.font='22px Courier New';
-    ctx.fillText(`Score: ${score.toLocaleString()}`,W/2,H/2+10);
+    ctx.fillText(`Score: ${score.toLocaleString()}`,W/2,H/2-16);
+    if(score>=highScore && score>0){
+      ctx.fillStyle='#ff8800'; ctx.font='bold 18px Courier New';
+      ctx.fillText('NEW HIGH SCORE!',W/2,H/2+14);
+    }
     ctx.fillText(`Treasures: ${treasureCount}/${totalTreasures}`,W/2,H/2+40);
     const mins=Math.floor(timeLeft/60), secs=timeLeft%60;
     ctx.fillStyle='#aaffcc'; ctx.font='16px Courier New';
-    ctx.fillText(`Time Remaining: ${mins}:${secs.toString().padStart(2,'0')}`,W/2,H/2+75);
-    ctx.fillStyle='#aaa'; ctx.font='14px Courier New';
-    ctx.fillText('Press F5 to play again',W/2,H/2+110);
+    ctx.fillText(`Time Remaining: ${mins}:${secs.toString().padStart(2,'0')}`,W/2,H/2+66);
+    ctx.fillStyle='#88ff44'; ctx.font='16px Courier New';
+    ctx.fillText('Press ENTER or click to play again',W/2,H/2+96);
   }
 }
 
@@ -620,11 +736,11 @@ function loop(){
 // ─── START ────────────────────────────────────────────────────────────────────
 window.startGame = function(){
   AC.resume();
-  // reset state
   score=0; lives=3; timeLeft=1200; treasureCount=0; frame=0;
+  combo=0; comboTimer=0; screenFlash=0;
   screens.forEach(s=>s.treasureCollected=false);
   Object.keys(enemies).forEach(k=>delete enemies[k]);
-  pops.length=0;
+  pops.length=0; particles.length=0;
   harry.screen=0; harry.reset();
   gameState='playing';
   document.getElementById('overlay').style.display='none';
